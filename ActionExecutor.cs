@@ -320,7 +320,14 @@ namespace StardewAI
             }
 
             var loc = Game1.getLocationFromName(resolved);
-            Point tile = GetSafeArrivalTile(loc);
+            if (loc == null)
+            {
+                Monitor.Log($"Resolved location '{resolved}' is not currently loaded.", LogLevel.Warn);
+                Game1.addHUDMessage(new HUDMessage($"'{raw}' isn't available right now, so I didn't warp you.", HUDMessage.error_type));
+                return;
+            }
+
+            Point tile = GetSafeArrivalTile(resolved, loc);
             Game1.warpFarmer(resolved, tile.X, tile.Y, false);
             Monitor.Log($"Warped to: {resolved} ({tile.X},{tile.Y})", LogLevel.Info);
         }
@@ -368,10 +375,12 @@ namespace StardewAI
         }
 
         /// <summary>
-        /// Pick a passable tile to land on that isn't a warp tile (so the player doesn't immediately
-        /// bounce back out). Falls back to the map center, then (8,8), wrapped in try/catch.
+        /// Pick the location's real entrance. Checks door tiles on other maps first (most buildings),
+        /// then edge warps from other maps (outdoor areas, Mine), then the tile beside this location's
+        /// own exit (FarmHouse, Greenhouse, etc). Never picks a tile with no floor, since the game
+        /// treats the empty void around interiors as passable.
         /// </summary>
-        private static Point GetSafeArrivalTile(GameLocation loc)
+        private static Point GetSafeArrivalTile(string locationName, GameLocation loc)
         {
             try
             {
@@ -386,23 +395,97 @@ namespace StardewAI
                 {
                     if (x <= 0 || y <= 0 || x >= w || y >= h) return false;
                     if (warpTiles.Contains(new Point(x, y))) return false;
+                    if (loc.map?.GetLayer("Back")?.Tiles[x, y] == null) return false;
                     return loc.isTilePassable(new xTile.Dimensions.Location(x, y), Game1.viewport);
                 }
 
-                foreach (var c in new[] { new Point(w / 2, h / 2), new Point(8, 8), new Point(10, 10) })
-                    if (IsGood(c.X, c.Y)) return c;
+                // Some maps mark the literal doorway tile as non-passable, so also try its neighbors.
+                bool TryNear(Point target, out Point result)
+                {
+                    foreach (var offset in new[] { new Point(0, 0), new Point(0, -1), new Point(0, 1), new Point(-1, 0), new Point(1, 0) })
+                    {
+                        result = new Point(target.X + offset.X, target.Y + offset.Y);
+                        if (IsGood(result.X, result.Y)) return true;
+                    }
+                    result = Point.Zero;
+                    return false;
+                }
 
-                for (int y = 1; y < h - 1; y++)
+                bool IsTarget(string name) =>
+                    string.Equals(name, locationName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, loc.Name, StringComparison.OrdinalIgnoreCase);
+
+                // 1) Building doors. These are tile actions such as "LockedDoorWarp 14 24 Saloon 1200 2400",
+                // not entries in GameLocation.warps. Prefer doors from outside, then the lowest one
+                // on the map, which is the front door when a building has several.
+                var doors = new List<(bool Outdoors, Point Tile)>();
+                foreach (var source in Game1.locations)
+                {
+                    var buildings = source?.map?.GetLayer("Buildings");
+                    if (buildings == null)
+                        continue;
+
+                    for (int y = 0; y < buildings.LayerHeight; y++)
+                    {
+                        for (int x = 0; x < buildings.LayerWidth; x++)
+                        {
+                            var tile = buildings.Tiles[x, y];
+                            if (tile == null || !tile.Properties.TryGetValue("Action", out var property))
+                                continue;
+
+                            string[] args = property.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                            if (args.Length >= 4 && args[0].Contains("Warp") && IsTarget(args[3])
+                                && int.TryParse(args[1], out int targetX) && int.TryParse(args[2], out int targetY))
+                                doors.Add((source!.IsOutdoors, new Point(targetX, targetY)));
+                        }
+                    }
+                }
+                foreach (var door in doors.OrderByDescending(d => d.Outdoors).ThenByDescending(d => d.Tile.Y))
+                    if (TryNear(door.Tile, out var arrival)) return arrival;
+
+                // 2) Edge warps from other maps, e.g. Mountain -> Mine or Town -> Beach.
+                foreach (var source in Game1.locations)
+                {
+                    if (source == null)
+                        continue;
+
+                    foreach (var warp in source.warps)
+                        if (IsTarget(warp.TargetName) && TryNear(new Point(warp.TargetX, warp.TargetY), out var arrival))
+                            return arrival;
+                }
+
+                // 3) Beside this location's own exit, for places entered through game code or a farm building.
+                foreach (var exit in loc.warps.OrderByDescending(e => e.Y))
+                    if (TryNear(new Point(exit.X, exit.Y), out var arrival)) return arrival;
+
+                // Known vanilla entrances, in case another mod removed the usual doors or warps.
+                if (KnownArrivalTiles.TryGetValue(locationName, out var known) && IsGood(known.X, known.Y))
+                    return known;
+
+                // Indoor entrances are normally near the bottom. Search bottom-up rather than
+                // choosing the geometric center, which is often not part of the walkable room.
+                for (int y = h - 2; y >= 1; y--)
                     for (int x = 1; x < w - 1; x++)
                         if (IsGood(x, y)) return new Point(x, y);
 
-                return new Point(w / 2, h / 2);
+                return KnownArrivalTiles.TryGetValue(locationName, out known)
+                    ? known
+                    : new Point(Math.Clamp(w / 2, 1, Math.Max(1, w - 1)), Math.Clamp(h / 2, 1, Math.Max(1, h - 1)));
             }
             catch
             {
-                return new Point(8, 8);
+                return KnownArrivalTiles.TryGetValue(locationName, out var known)
+                    ? known
+                    : new Point(8, 8);
             }
         }
+
+        /// <summary>Last-resort vanilla entrance tiles when door and warp discovery finds nothing.</summary>
+        private static readonly Dictionary<string, Point> KnownArrivalTiles = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Saloon"] = new Point(10, 18),
+            ["Mine"] = new Point(18, 12)
+        };
 
         /// <summary>Friendly name -> Stardew internal location name.</summary>
         private static readonly Dictionary<string, string> LocationAliases = new(StringComparer.OrdinalIgnoreCase)
