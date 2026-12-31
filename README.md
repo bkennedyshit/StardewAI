@@ -36,7 +36,7 @@ StardewAI works best with Ollama, a tool for running local LLMs.
 
 ### 2. Install the Mod
 1. Ensure you have [SMAPI](https://smapi.io/) installed for Stardew Valley 1.6+.
-2. Download the latest StardewAI release and extract it into your `Stardew Valley/Mods` folder.
+2. Download the latest StardewAI zip from [Releases](https://github.com/bkennedyshit/StardewAI/releases) and extract it into your `Stardew Valley/Mods` folder.
 3. Launch the game. SMAPI will generate a `config.json` file inside the `StardewAI` folder.
 
 ### 3. Usage
@@ -150,6 +150,12 @@ StardewAI is MIT-licensed and open source. No third-party files are bundled in t
 - **Newtonsoft.Json** by James Newton-King — JSON handling (provided by SMAPI).
 - **Stardew Valley** by ConcernedApe — the Junimo helper uses the game's own sprite, loaded at runtime (no assets redistributed).
 - **Ollama** and the open-source model community — the local LLM runtime.
+
+## From the developer
+
+I'm also making **[Farmhalla](https://mnemelabs.si/games/farmhalla)**, a pixel art farming RPG that's in development. If you like farming games, come take a look.
+
+StardewAI is an unofficial fan mod. It isn't affiliated with or endorsed by ConcernedApe.
 
 ## Open Source
 Built with open-source models in mind. Feel free to inspect, fork, or modify the code! 
